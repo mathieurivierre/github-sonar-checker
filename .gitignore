@@ -1,0 +1,6 @@
+.env
+.env.local
+outputs/
+__pycache__/
+.idea/
+node_modules/
