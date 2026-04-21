@@ -1099,6 +1099,38 @@ def resolve_node_binary() -> Optional[str]:
     return None
 
 
+def run_xlsx_export_command(command: Sequence[str], working_directory: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        list(command),
+        check=False,
+        cwd=working_directory,
+        capture_output=True,
+        text=True,
+    )
+
+
+def is_wasm_exception_handling_error(process: subprocess.CompletedProcess[str]) -> bool:
+    combined_output = "\n".join(
+        value for value in (process.stdout or "", process.stderr or "") if value
+    ).lower()
+    return (
+        "unexpected section <tag>" in combined_output
+        or "experimental-wasm-eh" in combined_output
+        or "webassembly.compile()" in combined_output
+        or "wasm exception handling" in combined_output
+        or "mono_wasm" in combined_output
+    )
+
+
+def format_subprocess_output(process: subprocess.CompletedProcess[str]) -> str:
+    output_parts = []
+    if process.stdout and process.stdout.strip():
+        output_parts.append(process.stdout.strip())
+    if process.stderr and process.stderr.strip():
+        output_parts.append(process.stderr.strip())
+    return "\n".join(output_parts)
+
+
 def export_results_to_xlsx(payload: Dict[str, object], xlsx_output: str) -> None:
     if not xlsx_output:
         LOGGER.info("XLSX export disabled")
@@ -1130,14 +1162,30 @@ def export_results_to_xlsx(payload: Dict[str, object], xlsx_output: str) -> None
             temp_json_path = temp_json_file.name
 
         LOGGER.info("Exporting XLSX report to %s", output_path)
-        subprocess.run(
-            [node_binary, exporter_path, temp_json_path, output_path],
-            check=True,
-            cwd=os.path.dirname(os.path.abspath(__file__)),
-        )
+        working_directory = os.path.dirname(os.path.abspath(__file__))
+        command = [node_binary, exporter_path, temp_json_path, output_path]
+        process = run_xlsx_export_command(command, working_directory)
+        if process.returncode != 0 and is_wasm_exception_handling_error(process):
+            LOGGER.warning(
+                "XLSX export hit a WebAssembly compatibility issue with %s; retrying with --experimental-wasm-eh",
+                node_binary,
+            )
+            process = run_xlsx_export_command(
+                [node_binary, "--experimental-wasm-eh", exporter_path, temp_json_path, output_path],
+                working_directory,
+            )
+
+        if process.returncode != 0:
+            formatted_output = format_subprocess_output(process)
+            if formatted_output:
+                LOGGER.error("XLSX exporter output:\n%s", formatted_output)
+            raise RuntimeError(f"XLSX export failed with exit code {process.returncode}.")
+
+        if process.stderr and process.stderr.strip():
+            LOGGER.warning("%s", process.stderr.strip())
+        if process.stdout and process.stdout.strip():
+            LOGGER.info("%s", process.stdout.strip())
         LOGGER.info("XLSX report written to %s", output_path)
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError(f"XLSX export failed with exit code {exc.returncode}.") from exc
     finally:
         if temp_json_path and os.path.exists(temp_json_path):
             os.unlink(temp_json_path)
