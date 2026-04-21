@@ -34,6 +34,15 @@ If you want to rely on GitHub CLI instead of exporting `GITHUB_TOKEN`, log in on
 gh auth login
 ```
 
+To create a Sonar token:
+
+1. Log in to your Sonar instance
+2. Open your profile menu
+3. Go to `My Account`
+4. Open `Security`
+5. Generate a new token
+6. Copy it immediately, because Sonar only shows it once
+
 Then set the rest:
 
 ```bash
